@@ -1,0 +1,8 @@
+{
+  "name": "StateCode — GST State Code Converter",
+  "description": "Clean and simple web app to convert rows of Indian state names into code-prefixed format such as 19-west bengal, with instant copy and Excel/CSV batch support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
