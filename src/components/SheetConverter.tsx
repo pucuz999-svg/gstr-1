@@ -67,6 +67,8 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
   const [targetCol, setTargetCol] = useState<number>(0);
   const [outputMode, setOutputMode] = useState<'replace' | 'insert'>('replace');
   const [onlyUnmatched, setOnlyUnmatched] = useState<boolean>(false);
+  const [onlyDuplicates, setOnlyDuplicates] = useState<boolean>(false);
+  const [highlightDuplicates, setHighlightDuplicates] = useState<boolean>(true);
   const [valueOverrides, setValueOverrides] = useState<Record<string, string>>({});
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -178,16 +180,32 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
     let adjusted = 0;
     let unmatched = 0;
     const uniqueUnmatchedMap = new Map<string, { sample: string; count: number }>();
+    const dedupeCounts = new Map<string, number>();
+    const rowDedupeKeys: Array<string | null> = [];
 
     const conversions = rawRows.map((row, rIdx) => {
-      if (rIdx < startRow) return null;
+      if (rIdx < startRow) {
+        rowDedupeKeys.push(null);
+        return null;
+      }
       const cell = row[targetCol] ?? '';
       const norm = normalizeKey(cell);
       const override = norm ? valueOverrides[norm] : undefined;
       const res = convertStateValue(cell, options, customAliases, override);
 
+      let dedupeKey: string | null = null;
       if (res.status !== 'empty') {
         total++;
+        if (res.code) {
+          dedupeKey = `code:${res.code}`;
+        } else {
+          const rawNorm = norm || cell.trim().toLowerCase();
+          dedupeKey = rawNorm ? `raw:${rawNorm}` : null;
+        }
+        if (dedupeKey) {
+          dedupeCounts.set(dedupeKey, (dedupeCounts.get(dedupeKey) ?? 0) + 1);
+        }
+
         if (res.status === 'exact') {
           matched++;
         } else if (res.status === 'unmatched') {
@@ -202,8 +220,16 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
           adjusted++;
         }
       }
+      rowDedupeKeys.push(dedupeKey);
       return res;
     });
+
+    let duplicateRows = 0;
+    for (const key of rowDedupeKeys) {
+      if (key && (dedupeCounts.get(key) ?? 0) > 1) {
+        duplicateRows++;
+      }
+    }
 
     const uniqueUnmatched = Array.from(uniqueUnmatchedMap.entries()).map(([normKey, info]) => ({
       normKey,
@@ -211,7 +237,17 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
       count: info.count,
     }));
 
-    return { conversions, total, matched, adjusted, unmatched, uniqueUnmatched };
+    return {
+      conversions,
+      rowDedupeKeys,
+      dedupeCounts,
+      duplicateRows,
+      total,
+      matched,
+      adjusted,
+      unmatched,
+      uniqueUnmatched,
+    };
   }, [rawRows, startRow, targetCol, options, customAliases, valueOverrides]);
 
   const buildOutputRows = (): string[][] => {
@@ -275,11 +311,15 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
     const indices: number[] = [];
     for (let r = startRow; r < rawRows.length; r++) {
       if (onlyUnmatched && processed.conversions[r]?.status !== 'unmatched') continue;
+      if (onlyDuplicates) {
+        const key = processed.rowDedupeKeys[r];
+        if (!key || (processed.dedupeCounts.get(key) ?? 0) <= 1) continue;
+      }
       indices.push(r);
       if (indices.length >= PREVIEW_LIMIT) break;
     }
     return indices;
-  }, [rawRows.length, startRow, onlyUnmatched, processed.conversions]);
+  }, [rawRows.length, startRow, onlyUnmatched, onlyDuplicates, processed]);
 
   return (
     <section aria-label="Excel and CSV state column converter" className="space-y-4">
@@ -304,7 +344,30 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
         )}
       </div>
 
-      <FormatToolbar options={options} onChange={onOptionsChange} />
+      <FormatToolbar
+        options={options}
+        onChange={onOptionsChange}
+        rightSlot={
+          loaded ? (
+            <label className="inline-flex items-center gap-2 text-[13px] text-[#475467] hover:text-[#111827] cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={highlightDuplicates}
+                onChange={(e) => setHighlightDuplicates(e.target.checked)}
+                className="h-4 w-4 rounded border-[#CFD5DF] accent-[#B45309] cursor-pointer"
+              />
+              <span>
+                Highlight duplicates
+                {processed.duplicateRows > 0 && (
+                  <span className="ml-1 font-mono text-[12px] text-[#92400E] tabular-nums">
+                    ({processed.duplicateRows})
+                  </span>
+                )}
+              </span>
+            </label>
+          ) : undefined
+        }
+      />
 
       {!loaded ? (
         <div
@@ -594,6 +657,9 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                   const row = rawRows[rIdx];
                   const conv = processed.conversions[rIdx];
                   const isUnmatched = conv?.status === 'unmatched';
+                  const dKey = processed.rowDedupeKeys[rIdx];
+                  const dupCount = dKey ? processed.dedupeCounts.get(dKey) ?? 0 : 0;
+                  const isDupHighlighted = highlightDuplicates && dupCount > 1;
                   const isAdjusted =
                     conv &&
                     conv.status !== 'empty' &&
@@ -601,8 +667,12 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                     conv.status !== 'unmatched';
 
                   return (
-                    <tr key={rIdx} className="hover:bg-[#FAFBFD]">
-                      <td className="py-2 pl-4 pr-3 font-mono text-[11.5px] text-[#98A2B3] tabular-nums border-r border-[#F0F2F5]">
+                    <tr key={rIdx} className={isDupHighlighted ? 'bg-[#FEF3C7]/35 hover:bg-[#FEF3C7]/55' : 'hover:bg-[#FAFBFD]'}>
+                      <td
+                        className={`py-2 pl-4 pr-3 font-mono text-[11.5px] tabular-nums border-r border-[#F0F2F5] ${
+                          isDupHighlighted ? 'font-medium text-[#92400E] bg-[#FEF3C7]/60' : 'text-[#98A2B3]'
+                        }`}
+                      >
                         {rIdx + 1}
                       </td>
                       {headerLabels.map((col) => {
@@ -626,14 +696,22 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                         if (outputMode === 'insert') {
                           return (
                             <React.Fragment key={col.idx}>
-                              <td className="py-2 px-3 whitespace-nowrap text-[#525B6B] bg-[#F8FAFC]">
+                              <td
+                                className={`py-2 px-3 whitespace-nowrap ${
+                                  isDupHighlighted
+                                    ? 'bg-[#FEF3C7]/75 text-[#78350F]'
+                                    : 'bg-[#F8FAFC] text-[#525B6B]'
+                                }`}
+                              >
                                 {cellVal}
                               </td>
                               <td
                                 className={`py-2 px-3 whitespace-nowrap font-mono text-[12.5px] border-l border-[#EAEEF4] ${
-                                  isUnmatched
-                                    ? 'bg-[#FEF2F2] text-[#991B1B]'
-                                    : 'bg-[#F4F7FB] text-[#111827]'
+                                  isDupHighlighted
+                                    ? 'bg-[#FEF3C7]/85 text-[#111827]'
+                                    : isUnmatched
+                                      ? 'bg-[#FEF2F2] text-[#991B1B]'
+                                      : 'bg-[#F4F7FB] text-[#111827]'
                                 }`}
                               >
                                 {conv?.displayCode ? (
@@ -651,6 +729,11 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                                 ) : (
                                   conv?.output
                                 )}
+                                {isDupHighlighted && (
+                                  <span className="ml-2 font-sans text-[11px] font-medium text-[#92400E] tabular-nums">
+                                    {dupCount}×
+                                  </span>
+                                )}
                               </td>
                             </React.Fragment>
                           );
@@ -660,7 +743,11 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                           <td
                             key={col.idx}
                             className={`py-2 px-3 whitespace-nowrap ${
-                              isUnmatched ? 'bg-[#FEF2F2]' : 'bg-[#F4F7FB]/75'
+                              isDupHighlighted
+                                ? 'bg-[#FEF3C7]/85'
+                                : isUnmatched
+                                  ? 'bg-[#FEF2F2]'
+                                  : 'bg-[#F4F7FB]/75'
                             }`}
                           >
                             {conv?.status === 'empty' ? (
@@ -671,6 +758,11 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                                 <span className="ml-2 font-sans text-[11px] font-medium text-[#B91C1C]">
                                   unmatched
                                 </span>
+                                {isDupHighlighted && (
+                                  <span className="ml-2 font-sans text-[11px] font-medium text-[#92400E] tabular-nums">
+                                    {dupCount}×
+                                  </span>
+                                )}
                               </span>
                             ) : (
                               <div className="inline-flex items-center gap-2">
@@ -688,6 +780,14 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                                     )}
                                   </span>
                                 </span>
+                                {isDupHighlighted && (
+                                  <span
+                                    title={`Appears ${dupCount} times in this column`}
+                                    className="text-[11px] font-medium text-[#92400E] tabular-nums"
+                                  >
+                                    {dupCount}×
+                                  </span>
+                                )}
                                 {isAdjusted && (
                                   <span
                                     className="text-[11px] text-[#9A5B13]"
@@ -724,12 +824,32 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
                   <span className="text-[#9A5B13]">{processed.adjusted} adjusted</span>
                 </>
               )}
+              {processed.duplicateRows > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-[#CBD2DC]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOnlyDuplicates((v) => !v);
+                      setOnlyUnmatched(false);
+                    }}
+                    className="font-medium text-[#92400E] hover:underline underline-offset-2"
+                  >
+                    {onlyDuplicates
+                      ? 'Show all rows'
+                      : `${processed.duplicateRows} duplicates — filter`}
+                  </button>
+                </>
+              )}
               {processed.unmatched > 0 && (
                 <>
                   <span aria-hidden="true" className="text-[#CBD2DC]">·</span>
                   <button
                     type="button"
-                    onClick={() => setOnlyUnmatched((v) => !v)}
+                    onClick={() => {
+                      setOnlyUnmatched((v) => !v);
+                      setOnlyDuplicates(false);
+                    }}
                     className="font-medium text-[#B91C1C] hover:underline underline-offset-2"
                   >
                     {onlyUnmatched

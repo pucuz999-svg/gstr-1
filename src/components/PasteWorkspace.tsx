@@ -26,7 +26,7 @@ import { SAMPLE_MESSY_INPUT, SAMPLE_PASTE_INPUT } from '../data/indianStates';
 import { FormatToolbar } from './FormatToolbar';
 
 type OutputView = 'lines' | 'review';
-type ReviewFilter = 'all' | 'matched' | 'adjusted' | 'unmatched';
+type ReviewFilter = 'all' | 'matched' | 'adjusted' | 'duplicates' | 'unmatched';
 
 interface PasteWorkspaceProps {
   rawInput: string;
@@ -49,6 +49,7 @@ interface ParsedRow {
   targetCell: string;
   result: ConversionResult;
   fullOutputLine: string;
+  dedupeKey: string | null;
 }
 
 export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
@@ -66,6 +67,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
 }) => {
   const [outputView, setOutputView] = useState<OutputView>('lines');
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
+  const [highlightDuplicates, setHighlightDuplicates] = useState<boolean>(true);
   const [copiedRow, setCopiedRow] = useState<number | null>(null);
   const [paneCopied, setPaneCopied] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
@@ -77,6 +79,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
 
   const inputScrollRef = useRef<HTMLTextAreaElement | null>(null);
   const inputGutterRef = useRef<HTMLDivElement | null>(null);
+  const inputBackdropRef = useRef<HTMLDivElement | null>(null);
   const outputScrollRef = useRef<HTMLDivElement | null>(null);
   const syncingRef = useRef(false);
 
@@ -101,6 +104,13 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
       : tsvInfo.autoCol;
 
   const parsedRows: ParsedRow[] = useMemo(() => {
+    const getDedupeKey = (targetCell: string, result: ConversionResult): string | null => {
+      if (result.status === 'empty') return null;
+      if (result.code) return `code:${result.code}`;
+      const norm = normalizeKey(targetCell) || targetCell.trim().toLowerCase();
+      return norm ? `raw:${norm}` : null;
+    };
+
     return lines.map((rawLine, rowIndex) => {
       if (tsvInfo.isMultiCol) {
         const cells = rawLine.split('\t');
@@ -117,6 +127,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
           targetCell,
           result,
           fullOutputLine: tsvOutputMode === 'all' ? updatedCells.join('\t') : result.output,
+          dedupeKey: getDedupeKey(targetCell, result),
         };
       }
 
@@ -128,9 +139,31 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
         targetCell: rawLine,
         result,
         fullOutputLine: result.output,
+        dedupeKey: getDedupeKey(rawLine, result),
       };
     });
   }, [lines, tsvInfo.isMultiCol, activeTsvCol, tsvOutputMode, options, customAliases, manualOverrides]);
+
+  const duplicateMap = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const row of parsedRows) {
+      if (!row.dedupeKey) continue;
+      const list = map.get(row.dedupeKey);
+      if (list) list.push(row.rowIndex);
+      else map.set(row.dedupeKey, [row.rowIndex]);
+    }
+    return map;
+  }, [parsedRows]);
+
+  const getRowDuplicateInfo = (row: ParsedRow) => {
+    if (!row.dedupeKey) return { isDuplicate: false, count: 0, rowNumbers: [] as number[] };
+    const indices = duplicateMap.get(row.dedupeKey) ?? [];
+    return {
+      isDuplicate: indices.length > 1,
+      count: indices.length,
+      rowNumbers: indices.map((i) => i + 1),
+    };
+  };
 
   const plainOutput = useMemo(
     () => parsedRows.map((r) => r.fullOutputLine).join('\n'),
@@ -145,6 +178,15 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
     let exact = 0;
     let adjusted = 0;
     let unmatched = 0;
+    let duplicateRows = 0;
+    let duplicateGroups = 0;
+
+    for (const indices of duplicateMap.values()) {
+      if (indices.length > 1) {
+        duplicateGroups++;
+        duplicateRows += indices.length;
+      }
+    }
 
     for (const row of parsedRows) {
       const s = row.result.status;
@@ -162,8 +204,10 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
       exact,
       adjusted,
       unmatched,
+      duplicateRows,
+      duplicateGroups,
     };
-  }, [parsedRows]);
+  }, [parsedRows, duplicateMap]);
 
   const filteredReviewRows = useMemo(() => {
     return parsedRows.filter((row) => {
@@ -173,15 +217,21 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
       if (reviewFilter === 'adjusted') {
         return row.result.status !== 'exact' && row.result.status !== 'unmatched';
       }
+      if (reviewFilter === 'duplicates') {
+        return row.dedupeKey ? (duplicateMap.get(row.dedupeKey)?.length ?? 0) > 1 : false;
+      }
       return row.result.status === 'unmatched';
     });
-  }, [parsedRows, reviewFilter]);
+  }, [parsedRows, reviewFilter, duplicateMap]);
 
   const handleInputScroll = () => {
     const ta = inputScrollRef.current;
     if (!ta) return;
     if (inputGutterRef.current) {
       inputGutterRef.current.scrollTop = ta.scrollTop;
+    }
+    if (inputBackdropRef.current) {
+      inputBackdropRef.current.scrollTop = ta.scrollTop;
     }
     if (outputView === 'lines' && outputScrollRef.current && !syncingRef.current) {
       syncingRef.current = true;
@@ -200,6 +250,9 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
       inputScrollRef.current.scrollTop = out.scrollTop;
       if (inputGutterRef.current) {
         inputGutterRef.current.scrollTop = out.scrollTop;
+      }
+      if (inputBackdropRef.current) {
+        inputBackdropRef.current.scrollTop = out.scrollTop;
       }
       requestAnimationFrame(() => {
         syncingRef.current = false;
@@ -344,7 +397,28 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
       </div>
 
       {/* Format Toolbar */}
-      <FormatToolbar options={options} onChange={onOptionsChange} />
+      <FormatToolbar
+        options={options}
+        onChange={onOptionsChange}
+        rightSlot={
+          <label className="inline-flex items-center gap-2 text-[13px] text-[#475467] hover:text-[#111827] cursor-pointer select-none whitespace-nowrap">
+            <input
+              type="checkbox"
+              checked={highlightDuplicates}
+              onChange={(e) => setHighlightDuplicates(e.target.checked)}
+              className="h-4 w-4 rounded border-[#CFD5DF] accent-[#B45309] cursor-pointer"
+            />
+            <span>
+              Highlight duplicates
+              {stats.duplicateRows > 0 && (
+                <span className="ml-1 font-mono text-[12px] text-[#92400E] tabular-nums">
+                  ({stats.duplicateRows})
+                </span>
+              )}
+            </span>
+          </label>
+        }
+      />
 
       {/* Multi-column TSV bar (only shown when tab-separated Excel columns are pasted) */}
       {tsvInfo.isMultiCol && (
@@ -447,39 +521,74 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Synchronized Line Number Gutter + Textarea */}
+            {/* Synchronized Line Number Gutter + Highlight Backdrop + Textarea */}
             <div className="relative flex h-[300px] sm:h-[460px] bg-white">
               <div
                 ref={inputGutterRef}
                 aria-hidden="true"
-                className="w-11 shrink-0 overflow-hidden border-r border-[#F0F2F5] bg-[#FAFBFD] py-3 text-right select-none"
+                className="w-11 shrink-0 overflow-hidden border-r border-[#F0F2F5] bg-[#FAFBFD] pt-3 pb-8 text-right select-none"
               >
-                {Array.from({ length: visibleRowCount }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="h-[32px] leading-[32px] pr-2.5 font-mono text-[11.5px] text-[#98A2B3] tabular-nums"
-                  >
-                    {idx + 1}
-                  </div>
-                ))}
+                {Array.from({ length: visibleRowCount }).map((_, idx) => {
+                  const row = parsedRows[idx];
+                  const dupInfo = row ? getRowDuplicateInfo(row) : null;
+                  const isDupHighlighted = Boolean(highlightDuplicates && dupInfo?.isDuplicate);
+                  return (
+                    <div
+                      key={idx}
+                      className={`h-[32px] leading-[32px] pr-2.5 font-mono text-[11.5px] tabular-nums ${
+                        isDupHighlighted
+                          ? 'bg-[#FEF3C7]/85 font-medium text-[#92400E]'
+                          : 'text-[#98A2B3]'
+                      }`}
+                    >
+                      {idx + 1}
+                    </div>
+                  );
+                })}
               </div>
 
-              <textarea
-                ref={inputScrollRef}
-                value={rawInput}
-                onChange={(e) => {
-                  onRawInputChange(e.target.value);
-                  if (Object.keys(manualOverrides).length > 0) {
-                    onClearManualOverrides();
-                  }
-                }}
-                onScroll={handleInputScroll}
-                spellCheck={false}
-                wrap="off"
-                aria-label="Input state names, one per row"
-                placeholder={`west bengal\nmaharashtra\ndelhi\nkarnataka\ntamil nadu\ngujarat\nuttar pradesh\nodisha`}
-                className="ledger-scroll flex-1 h-full resize-none bg-white px-4 py-3 font-mono text-[13.5px] leading-[32px] text-[#111827] placeholder:text-[#98A2B3]/70 focus:outline-none overflow-auto whitespace-pre"
-              />
+              <div className="relative flex-1 min-w-0 h-full overflow-hidden bg-white">
+                <div
+                  ref={inputBackdropRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 overflow-hidden pt-3 pb-8"
+                >
+                  {parsedRows.map((row) => {
+                    const dupInfo = getRowDuplicateInfo(row);
+                    const isDupHighlighted = highlightDuplicates && dupInfo.isDuplicate;
+                    const isUnmatched = row.result.status === 'unmatched';
+                    return (
+                      <div
+                        key={row.rowIndex}
+                        className={`h-[32px] w-full ${
+                          isDupHighlighted
+                            ? 'bg-[#FEF3C7]/85'
+                            : isUnmatched
+                              ? 'bg-[#FEF2F2]/75'
+                              : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <textarea
+                  ref={inputScrollRef}
+                  value={rawInput}
+                  onChange={(e) => {
+                    onRawInputChange(e.target.value);
+                    if (Object.keys(manualOverrides).length > 0) {
+                      onClearManualOverrides();
+                    }
+                  }}
+                  onScroll={handleInputScroll}
+                  spellCheck={false}
+                  wrap="off"
+                  aria-label="Input state names, one per row"
+                  placeholder={`west bengal\nmaharashtra\ndelhi\nkarnataka\ntamil nadu\ngujarat\nuttar pradesh\nodisha`}
+                  className="ledger-scroll relative z-10 h-full w-full resize-none bg-transparent px-4 py-3 font-mono text-[13.5px] leading-[32px] text-[#111827] placeholder:text-[#98A2B3]/70 focus:outline-none overflow-auto whitespace-pre"
+                />
+              </div>
             </div>
           </div>
 
@@ -575,14 +684,23 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                     aria-hidden="true"
                     className="w-11 shrink-0 border-r border-[#F0F2F5] bg-[#FAFBFD] py-3 text-right select-none"
                   >
-                    {Array.from({ length: visibleRowCount }).map((_, idx) => (
-                      <div
-                        key={idx}
-                        className="h-[32px] leading-[32px] pr-2.5 font-mono text-[11.5px] text-[#98A2B3] tabular-nums"
-                      >
-                        {idx + 1}
-                      </div>
-                    ))}
+                    {Array.from({ length: visibleRowCount }).map((_, idx) => {
+                      const row = parsedRows[idx];
+                      const dupInfo = row ? getRowDuplicateInfo(row) : null;
+                      const isDupHighlighted = Boolean(highlightDuplicates && dupInfo?.isDuplicate);
+                      return (
+                        <div
+                          key={idx}
+                          className={`h-[32px] leading-[32px] pr-2.5 font-mono text-[11.5px] tabular-nums ${
+                            isDupHighlighted
+                              ? 'bg-[#FEF3C7]/85 font-medium text-[#92400E]'
+                              : 'text-[#98A2B3]'
+                          }`}
+                        >
+                          {idx + 1}
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {/* Converted lines */}
@@ -591,6 +709,8 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                       const { result, rowIndex, fullOutputLine } = row;
                       const isEmpty = result.status === 'empty';
                       const isUnmatched = result.status === 'unmatched';
+                      const dupInfo = getRowDuplicateInfo(row);
+                      const isDupHighlighted = highlightDuplicates && dupInfo.isDuplicate;
                       const isAdjusted =
                         result.status === 'fuzzy' ||
                         result.status === 'alias' ||
@@ -608,9 +728,11 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                         <div
                           key={rowIndex}
                           className={`group flex items-center justify-between h-[32px] leading-[32px] px-4 font-mono text-[13.5px] transition-colors ${
-                            isUnmatched
-                              ? 'bg-[#FEF2F2]/75 hover:bg-[#FEE2E2]/60'
-                              : 'hover:bg-[#F2F4F7]/80'
+                            isDupHighlighted
+                              ? 'bg-[#FEF3C7]/85 hover:bg-[#FDE68A]/70'
+                              : isUnmatched
+                                ? 'bg-[#FEF2F2]/75 hover:bg-[#FEE2E2]/60'
+                                : 'hover:bg-[#F2F4F7]/80'
                           }`}
                         >
                           <div className="whitespace-pre pr-4">
@@ -635,6 +757,16 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
 
                           {!isEmpty && (
                             <div className="flex items-center gap-2.5 shrink-0 font-sans">
+                              {isDupHighlighted && (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToReview('duplicates')}
+                                  title={`Duplicate state: appears ${dupInfo.count} times (rows ${dupInfo.rowNumbers.join(', ')})`}
+                                  className="text-[11.5px] font-medium text-[#92400E] hover:underline whitespace-nowrap tabular-nums"
+                                >
+                                  {dupInfo.count}×
+                                </button>
+                              )}
                               {isUnmatched && (
                                 <button
                                   type="button"
@@ -691,6 +823,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                       { id: 'all', label: `All (${stats.nonEmpty})` },
                       { id: 'matched', label: `Exact (${stats.exact})` },
                       { id: 'adjusted', label: `Adjusted (${stats.adjusted})` },
+                      { id: 'duplicates', label: `Duplicates (${stats.duplicateRows})` },
                       { id: 'unmatched', label: `Unmatched (${stats.unmatched})` },
                     ] as Array<{ id: ReviewFilter; label: string }>
                   ).map((tab) => (
@@ -735,6 +868,8 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                         {filteredReviewRows.map((row) => {
                           const { rowIndex, targetCell, result } = row;
                           const isUnmatched = result.status === 'unmatched';
+                          const dupInfo = getRowDuplicateInfo(row);
+                          const isDupHighlighted = highlightDuplicates && dupInfo.isDuplicate;
                           const hasOverride = Boolean(manualOverrides[rowIndex]);
                           const norm = normalizeKey(targetCell);
                           const canSaveAlias =
@@ -746,10 +881,18 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                             <tr
                               key={rowIndex}
                               className={
-                                isUnmatched ? 'bg-[#FEF2F2]/60' : 'hover:bg-[#FAFBFD]'
+                                isDupHighlighted
+                                  ? 'bg-[#FEF3C7]/60 hover:bg-[#FDE68A]/50'
+                                  : isUnmatched
+                                    ? 'bg-[#FEF2F2]/60'
+                                    : 'hover:bg-[#FAFBFD]'
                               }
                             >
-                              <td className="py-2.5 pl-4 pr-2 font-mono text-[12px] text-[#98A2B3] tabular-nums align-middle">
+                              <td
+                                className={`py-2.5 pl-4 pr-2 font-mono text-[12px] tabular-nums align-middle ${
+                                  isDupHighlighted ? 'font-medium text-[#92400E]' : 'text-[#98A2B3]'
+                                }`}
+                              >
                                 {rowIndex + 1}
                               </td>
                               <td className="py-2.5 px-2 font-mono text-[12.5px] text-[#344054] align-middle max-w-[140px] truncate" title={targetCell}>
@@ -816,6 +959,14 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                                 )}
                               </td>
                               <td className="py-2.5 pl-2 pr-4 text-right text-[12px] align-middle whitespace-nowrap">
+                                {isDupHighlighted && (
+                                  <span
+                                    title={`Appears ${dupInfo.count} times (rows ${dupInfo.rowNumbers.join(', ')})`}
+                                    className="mr-2 font-mono font-medium text-[#92400E] tabular-nums"
+                                  >
+                                    {dupInfo.count}×
+                                  </span>
+                                )}
                                 {result.status === 'exact' && (
                                   <span className="text-[#15803D]">Matched</span>
                                 )}
@@ -883,6 +1034,19 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
                   className="text-[#9A5B13] hover:underline underline-offset-2"
                 >
                   {stats.adjusted} adjusted
+                </button>
+              </>
+            )}
+            {stats.duplicateRows > 0 && (
+              <>
+                <span aria-hidden="true" className="text-[#CBD2DC]">·</span>
+                <button
+                  type="button"
+                  onClick={() => jumpToReview('duplicates')}
+                  className="font-medium text-[#92400E] hover:underline underline-offset-2"
+                >
+                  {stats.duplicateRows} duplicate {stats.duplicateRows === 1 ? 'row' : 'rows'} ({stats.duplicateGroups}{' '}
+                  {stats.duplicateGroups === 1 ? 'state' : 'states'})
                 </button>
               </>
             )}
