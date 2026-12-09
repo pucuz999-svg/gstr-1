@@ -18,6 +18,7 @@ import {
   convertStateValue,
   copyTextToClipboard,
   detectStateColumnIndex,
+  downloadBlob,
   getColumnLetter,
   normalizeKey,
 } from '../utils/converter';
@@ -268,14 +269,13 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
     if (format === 'csv') {
       const csvContent = XLSX.utils.sheet_to_csv(ws);
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'converted-states.csv';
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, 'converted-states.csv');
     } else {
-      XLSX.writeFile(wb, 'converted-states.xlsx');
+      const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+      const blob = new Blob([out], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      downloadBlob(blob, 'converted-states.xlsx');
     }
   };
 
@@ -423,7 +423,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
 
               <div className="flex items-center gap-1.5 shrink-0">
                 {pasteNotice && (
-                  <span className="hidden sm:inline text-[11.5px] text-[#525B6B] mr-1">
+                  <span className="text-[11.5px] text-[#525B6B] mr-1 max-w-[160px] truncate sm:max-w-none">
                     {pasteNotice}
                   </span>
                 )}
@@ -448,7 +448,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
             </div>
 
             {/* Synchronized Line Number Gutter + Textarea */}
-            <div className="relative flex h-[430px] sm:h-[480px] bg-white">
+            <div className="relative flex h-[300px] sm:h-[460px] bg-white">
               <div
                 ref={inputGutterRef}
                 aria-hidden="true"
@@ -547,7 +547,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
 
             {/* Output Body */}
             {stats.totalLines === 0 ? (
-              <div className="flex h-[430px] sm:h-[480px] flex-col items-center justify-center px-6 text-center bg-[#FCFDFE]">
+              <div className="flex h-[300px] sm:h-[460px] flex-col items-center justify-center px-6 text-center bg-[#FCFDFE]">
                 <p className="text-[14.5px] font-medium text-[#344054]">
                   Converted rows appear here automatically
                 </p>
@@ -566,7 +566,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
               <div
                 ref={outputScrollRef}
                 onScroll={handleOutputScroll}
-                className="ledger-scroll h-[430px] sm:h-[480px] overflow-auto bg-[#FCFDFE]"
+                className="ledger-scroll h-[300px] sm:h-[460px] overflow-auto bg-[#FCFDFE]"
                 aria-label="Converted state names output"
               >
                 <div className="flex min-h-full min-w-max">
@@ -683,7 +683,7 @@ export const PasteWorkspace: React.FC<PasteWorkspaceProps> = ({
               </div>
             ) : (
               /* REVIEW TABLE VIEW */
-              <div className="flex flex-col h-[430px] sm:h-[480px] bg-white">
+              <div className="flex flex-col h-[300px] sm:h-[460px] bg-white">
                 {/* Inline filter tabs */}
                 <div className="flex items-center gap-1 border-b border-[#F0F2F5] px-4 py-2 overflow-x-auto">
                   {(

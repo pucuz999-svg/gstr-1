@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   build-and-release:
@@ -29,7 +31,7 @@ jobs:
       - name: Type-check application
         run: npm run lint
 
-      - name: Build production web app
+      - name: Build portable production web app
         run: npm run build
 
       - name: Package production web bundle
@@ -53,6 +55,54 @@ jobs:
           else
             gh release create "$TAG" statecode-web-app.zip \
               --title "StateCode Web App $TAG" \
-              --notes "Automated production Web App (PWA) build from commit ${GITHUB_SHA::7}." \
+              --notes "Portable production Web App (PWA) build from commit ${GITHUB_SHA::7}." \
               --latest
           fi
+
+  deploy-pages:
+    name: Deploy to GitHub Pages (if enabled)
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Check if GitHub Pages is enabled
+        id: pages-check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is not enabled in repo Settings -> Pages. Skipping deploy."
+          fi
+
+      - name: Checkout repository
+        if: steps.pages-check.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        if: steps.pages-check.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies and build
+        if: steps.pages-check.outputs.enabled == 'true'
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Upload Pages artifact
+        if: steps.pages-check.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        if: steps.pages-check.outputs.enabled == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4

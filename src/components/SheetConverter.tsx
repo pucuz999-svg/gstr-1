@@ -15,6 +15,7 @@ import {
   FormatOptions,
   convertStateValue,
   detectStateColumnIndex,
+  downloadBlob,
   getColumnLetter,
   normalizeKey,
 } from '../utils/converter';
@@ -248,12 +249,7 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
     if (format === 'csv') {
       const csv = XLSX.utils.sheet_to_csv(outSheet);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${baseName}-coded.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `${baseName}-coded.csv`);
       return;
     }
 
@@ -266,7 +262,11 @@ export const SheetConverter: React.FC<SheetConverterProps> = ({
         XLSX.utils.book_append_sheet(newWb, originalWs, sheetName);
       }
     }
-    XLSX.writeFile(newWb, `${baseName}-coded.xlsx`);
+    const out = XLSX.write(newWb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+    const blob = new Blob([out], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    downloadBlob(blob, `${baseName}-coded.xlsx`);
   };
 
   downloadHandlerRef.current = loaded ? () => handleExport('xlsx') : null;

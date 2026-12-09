@@ -6,12 +6,10 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 const rootDir = import.meta.dirname;
-const isGitHubPages = process.env.GITHUB_PAGES === 'true';
-const basePath = isGitHubPages ? '/gstr-1/' : '/';
 
 export default defineConfig(() => {
   return {
-    base: basePath,
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
@@ -25,7 +23,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: basePath,
+          id: './',
           name: 'StateCode — GST State Code Converter',
           short_name: 'StateCode',
           description:
@@ -33,8 +31,8 @@ export default defineConfig(() => {
           theme_color: '#1E3A5F',
           background_color: '#F8F9FB',
           display: 'standalone',
-          start_url: basePath,
-          scope: basePath,
+          start_url: './',
+          scope: './',
           icons: [
             {
               src: 'pwa-192x192.png',
@@ -90,8 +88,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
