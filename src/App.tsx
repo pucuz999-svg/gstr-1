@@ -11,6 +11,7 @@ import {
 import { PasteWorkspace } from './components/PasteWorkspace';
 import { SheetConverter } from './components/SheetConverter';
 import { CodeDirectory } from './components/CodeDirectory';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 type ActiveTab = 'paste' | 'sheet' | 'directory';
 
@@ -301,6 +302,7 @@ export function App() {
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 py-4 text-[12.5px] text-[#667085]">
           <p>Official Indian GST State &amp; UT codes (CBIC). All conversions run locally in your browser.</p>
           <div className="flex items-center gap-3">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setActiveTab('directory')}
@@ -319,6 +321,7 @@ export function App() {
           </div>
         </div>
       </footer>
+      <OfflineIndicator />
     </div>
   );
 }

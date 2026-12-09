@@ -1,0 +1,58 @@
+name: Build & Publish StateCode Web App
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Typecheck, Build & Publish Web App
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Type-check application
+        run: npm run lint
+
+      - name: Build production web app
+        run: npm run build
+
+      - name: Package production web bundle
+        run: |
+          cd dist
+          zip -r ../statecode-web-app.zip .
+
+      - name: Upload web app build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: statecode-web-app
+          path: statecode-web-app.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" statecode-web-app.zip --clobber
+          else
+            gh release create "$TAG" statecode-web-app.zip \
+              --title "StateCode Web App $TAG" \
+              --notes "Automated production Web App (PWA) build from commit ${GITHUB_SHA::7}." \
+              --latest
+          fi
